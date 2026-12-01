@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 
 /**
  * Generate a cryptographically secure random token for invitations.
@@ -6,6 +6,26 @@ import { randomBytes } from "node:crypto";
  */
 export function generateInvitationToken() {
   return randomBytes(32).toString("hex");
+}
+
+// Only the hash is stored. The raw token is delivered once to the invitee.
+export function hashInvitationToken(token) {
+  return createHash("sha256").update(token).digest("hex");
+}
+
+export function normalizeInvitationToken(token) {
+  if (typeof token !== "string") return "";
+  return token.trim();
+}
+
+export function isValidInvitationTokenFormat(token) {
+  return /^[a-f0-9]{64}$/i.test(token);
+}
+
+export function invitationTokenHashesMatch(left, right) {
+  if (typeof left !== "string" || typeof right !== "string") return false;
+  if (left.length !== right.length) return false;
+  return timingSafeEqual(Buffer.from(left), Buffer.from(right));
 }
 
 /**

@@ -85,22 +85,22 @@ model WorkspaceMember {
 }
 
 model Invitation {
-  id            String    @id @default(uuid())
-  token         String    @unique
-  workspaceId   String
-  email         String?
-  role          String    @default("MEMBER") // "ADMIN", "MANAGER", "MEMBER"
+  id             String    @id @default(uuid())
+  tokenHash      String?   @unique
+  workspaceId    String
+  email          String?
+  role           String    @default("MEMBER") // "ADMIN", "MANAGER", "MEMBER"
   specialization String?
-  invitedById   String
-  expiresAt     DateTime
-  acceptedAt    DateTime?
-  rejectedAt    DateTime?
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
+  invitedById    String
+  expiresAt      DateTime
+  acceptedAt     DateTime?
+  rejectedAt     DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
 
-  workspace     Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  workspace      Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
 
-  @@index([token])
+  @@index([tokenHash])
   @@index([workspaceId])
 }
 

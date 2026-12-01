@@ -1,4 +1,9 @@
-import { isInvitationExpired } from "./invitationToken.js";
+import {
+  hashInvitationToken,
+  isInvitationExpired,
+  isValidInvitationTokenFormat,
+  normalizeInvitationToken,
+} from "./invitationToken.js";
 import { recordActivity, ACTIVITY_TYPES } from "./activityLog.js";
 import {
   createNotificationOnce,
@@ -13,14 +18,24 @@ class InvitationRuleError extends Error {
   }
 }
 
+export async function findInvitationByToken(prisma, token, options = {}) {
+  const normalized = normalizeInvitationToken(token);
+  if (!isValidInvitationTokenFormat(normalized)) return null;
+  const tokenHash = hashInvitationToken(normalized);
+  return prisma.invitation.findUnique({
+    where: { tokenHash },
+    ...options,
+  });
+}
+
 export async function acceptWorkspaceInvitation(prisma, user, token) {
-  if (!token || typeof token !== "string") {
+  const normalized = normalizeInvitationToken(token);
+  if (!isValidInvitationTokenFormat(normalized)) {
     return { error: "Token is required.", status: 400 };
   }
 
   try {
-    const invitation = await prisma.invitation.findUnique({
-      where: { token },
+    const invitation = await findInvitationByToken(prisma, normalized, {
       include: { workspace: true },
     });
     if (!invitation) return { error: "Invitation not found.", status: 404 };

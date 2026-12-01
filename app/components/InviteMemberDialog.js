@@ -34,7 +34,7 @@ export default function InviteMemberDialog({ workspaceId, actorRole, onClose, on
     }
   }
 
-  const inviteLink = invitation
+  const inviteLink = invitation?.token
     ? `${typeof window === "undefined" ? "" : window.location.origin}/invite/${invitation.token}`
     : "";
 

@@ -4,19 +4,52 @@ import { requireWorkspaceMember } from "@/app/lib/session";
 import {
   generateInvitationToken,
   getDefaultExpiryDate,
+  hashInvitationToken,
+  isValidInvitationTokenFormat,
+  normalizeInvitationToken,
 } from "@/app/lib/invitationToken";
+import { findInvitationByToken } from "@/app/lib/invitationAcceptance";
 import { recordActivity, ACTIVITY_TYPES } from "@/app/lib/activityLog";
+import {
+  RATE_LIMIT_WINDOWS,
+  enforceRateLimit,
+  envRateLimit,
+} from "@/app/lib/rateLimit";
 
-export async function POST(_request, { params }) {
+async function resolveInvitation(tx, id, tokenOrId) {
+  const normalized = normalizeInvitationToken(tokenOrId);
+  if (isValidInvitationTokenFormat(normalized)) {
+    const invitation = await findInvitationByToken(tx, normalized);
+    if (invitation && invitation.workspaceId === id) return invitation;
+  }
+  if (typeof tokenOrId === "string" && tokenOrId.length > 0) {
+    return tx.invitation.findFirst({ where: { id: tokenOrId, workspaceId: id } });
+  }
+  return null;
+}
+
+export async function POST(request, { params }) {
   const { id, token } = await params;
   const access = await requireWorkspaceMember(prisma, id, "ADMIN");
   if (access.error) return errorResponse(access.error, access.status);
 
+  const rate = await enforceRateLimit(
+    request,
+    [
+      {
+        name: "invite-resend:user-workspace",
+        identity: `${access.userId}:${id}`,
+        limit: envRateLimit("RATE_LIMIT_INVITE_RESEND_PER_HOUR", 10),
+        windowMs: RATE_LIMIT_WINDOWS.hour,
+      },
+    ],
+    { message: "Too many invitation resend attempts. Please try again later." },
+  );
+  if (!rate.allowed) return rate.response;
+
   try {
     const updated = await prisma.$transaction(async (tx) => {
-      const invitation = await tx.invitation.findFirst({
-        where: { token, workspaceId: id },
-      });
+      const invitation = await resolveInvitation(tx, id, token);
       if (!invitation) return { error: "Invitation not found.", status: 404 };
       if (invitation.acceptedAt) {
         return { error: "An accepted invitation cannot be resent.", status: 400 };
@@ -41,11 +74,13 @@ export async function POST(_request, { params }) {
         }
       }
 
+      const nextToken = generateInvitationToken();
       return {
+        token: nextToken,
         invitation: await tx.invitation.update({
           where: { id: invitation.id },
           data: {
-            token: generateInvitationToken(),
+            tokenHash: hashInvitationToken(nextToken),
             expiresAt: getDefaultExpiryDate(),
           },
         }),
@@ -54,6 +89,7 @@ export async function POST(_request, { params }) {
 
     if (updated.error) return errorResponse(updated.error, updated.status);
     const invitation = updated.invitation;
+    const tokenValue = updated.token;
 
     const webhookUrl = process.env.INVITATION_WEBHOOK_URL;
     let delivered = false;
@@ -71,7 +107,7 @@ export async function POST(_request, { params }) {
           headers,
           body: JSON.stringify({
             email: invitation.email,
-            token: invitation.token,
+            token: tokenValue,
             role: invitation.role,
             workspaceId: id,
             expiresAt: invitation.expiresAt,
@@ -97,13 +133,16 @@ export async function POST(_request, { params }) {
 
     return Response.json({
       id: invitation.id,
-      token: invitation.token,
+      token: tokenValue,
       email: invitation.email,
       role: invitation.role,
       expiresAt: invitation.expiresAt,
       delivered,
     });
   } catch (error) {
+    if (error && typeof error === "object" && error.code === "P2002") {
+      return errorResponse("Unable to resend invitation. Please try again.", 409);
+    }
     logApiError("Invitation", "resend", error);
     return errorResponse("Unable to resend invitation. Please try again.", 500);
   }

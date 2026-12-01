@@ -266,18 +266,26 @@ export default function TeamPage() {
   async function handleInvitationAction(invitation, action) {
     setFeedback(null);
     try {
-      const response = await fetch(
-        `/api/workspaces/${workspaceId}/invitations/${invitation.token}${action === "resend" ? "/resend" : ""}`,
-        {
-          method: action === "revoke" ? "DELETE" : "POST",
-        },
-      );
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(data.error || "Unable to update invitation.");
-      setFeedback({
-        type: "success",
-        message: action === "revoke" ? "Invitation revoked." : "Invitation resent.",
-      });
+      if (action === "resend") {
+        const response = await fetch(
+          `/api/workspaces/${workspaceId}/invitations/${invitation.id}/resend`,
+          { method: "POST" },
+        );
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || "Unable to issue a new invitation link.");
+        setInvitations((current) =>
+          current.map((item) => (item.id === invitation.id ? { ...item, ...data } : item)),
+        );
+        setFeedback({ type: "success", message: "New invitation link issued." });
+      } else if (action === "revoke") {
+        const response = await fetch(
+          `/api/workspaces/${workspaceId}/invitations/${invitation.id}`,
+          { method: "DELETE" },
+        );
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || "Unable to revoke invitation.");
+        setFeedback({ type: "success", message: "Invitation revoked." });
+      }
       await loadMembers();
     } catch (err) {
       setFeedback({ type: "error", message: err.message });
@@ -285,6 +293,13 @@ export default function TeamPage() {
   }
 
   async function copyInvitationLink(invitation) {
+    if (!invitation?.token) {
+      setFeedback({
+        type: "error",
+        message: "Invitation link unavailable. Resend to issue a new secure link.",
+      });
+      return;
+    }
     try {
       await navigator.clipboard.writeText(
         `${window.location.origin}/invite/${invitation.token}`,

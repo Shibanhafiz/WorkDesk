@@ -2,22 +2,45 @@ import { prisma } from "@/app/lib/prisma";
 import { errorResponse, logApiError } from "@/app/lib/taskApiResponse";
 import {
   isInvitationExpired,
+  isValidInvitationTokenFormat,
+  normalizeInvitationToken,
 } from "@/app/lib/invitationToken";
+import { findInvitationByToken } from "@/app/lib/invitationAcceptance";
+import {
+  RATE_LIMIT_WINDOWS,
+  enforceRateLimit,
+  envRateLimit,
+  getClientKey,
+} from "@/app/lib/rateLimit";
 
 /**
  * GET /api/invitations/[token]
  * Preview invitation details by token (no auth required - used by invitee).
  */
-export async function GET(_request, { params }) {
+export async function GET(request, { params }) {
   const { token } = await params;
+  const normalized = normalizeInvitationToken(token);
 
-  if (!token) {
+  if (!isValidInvitationTokenFormat(normalized)) {
     return errorResponse("Token is required.", 400);
   }
 
+  const rate = await enforceRateLimit(
+    request,
+    [
+      {
+        name: "invite-preview:ip",
+        identity: getClientKey(request),
+        limit: envRateLimit("RATE_LIMIT_INVITE_PREVIEW_PER_HOUR", 30),
+        windowMs: RATE_LIMIT_WINDOWS.hour,
+      },
+    ],
+    { message: "Too many invitation lookups. Please try again later." },
+  );
+  if (!rate.allowed) return rate.response;
+
   try {
-    const invitation = await prisma.invitation.findUnique({
-      where: { token },
+    const invitation = await findInvitationByToken(prisma, normalized, {
       include: {
         workspace: {
           select: { id: true, name: true, description: true },

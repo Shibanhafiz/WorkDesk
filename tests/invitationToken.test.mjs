@@ -3,24 +3,39 @@ import test from "node:test";
 
 import {
   generateInvitationToken,
+  hashInvitationToken,
   isInvitationExpired,
   getDefaultExpiryDate,
+  isValidInvitationTokenFormat,
+  normalizeInvitationToken,
 } from "../app/lib/invitationToken.js";
 
 test("generates cryptographically secure random tokens", () => {
   const token1 = generateInvitationToken();
   const token2 = generateInvitationToken();
 
-  // Each token should be 64 hex characters (32 bytes)
   assert.equal(token1.length, 64);
   assert.equal(token2.length, 64);
-
-  // Tokens should match hex format
   assert.match(token1, /^[0-9a-f]{64}$/);
   assert.match(token2, /^[0-9a-f]{64}$/);
-
-  // Tokens should be unique
   assert.notEqual(token1, token2);
+});
+
+test("hashes invitation tokens deterministically and never returns raw token", () => {
+  const token = generateInvitationToken();
+  const hash = hashInvitationToken(token);
+  assert.equal(hash.length, 64);
+  assert.match(hash, /^[0-9a-f]{64}$/);
+  assert.equal(hashInvitationToken(token), hash);
+  assert.notEqual(hash, token);
+});
+
+test("normalizes and validates invitation token format", () => {
+  const token = generateInvitationToken();
+  assert.equal(normalizeInvitationToken(`  ${token}  `), token);
+  assert.equal(isValidInvitationTokenFormat(token), true);
+  assert.equal(isValidInvitationTokenFormat("short"), false);
+  assert.equal(isValidInvitationTokenFormat("g".repeat(64)), false);
 });
 
 test("token generation produces unique values across many calls", () => {

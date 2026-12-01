@@ -4,10 +4,16 @@ import { requireWorkspaceMember } from "@/app/lib/session";
 import {
   generateInvitationToken,
   getDefaultExpiryDate,
+  hashInvitationToken,
 } from "@/app/lib/invitationToken";
 import { recordActivity, ACTIVITY_TYPES } from "@/app/lib/activityLog";
 import { SPECIALIZATIONS } from "@/app/lib/workspacePermissions";
 import { isJsonObjectBody } from "@/app/lib/requestBody";
+import {
+  RATE_LIMIT_WINDOWS,
+  enforceRateLimit,
+  envRateLimit,
+} from "@/app/lib/rateLimit";
 
 const validRoles = ["MEMBER", "MANAGER", "ADMIN"];
 
@@ -21,7 +27,7 @@ export async function GET(_request, { params }) {
       where: { workspaceId: id },
       orderBy: { createdAt: "desc" },
       select: {
-        id: true, token: true, email: true, role: true,
+        id: true, email: true, role: true,
         specialization: true, expiresAt: true,
         acceptedAt: true, rejectedAt: true, createdAt: true,
       },
@@ -37,6 +43,20 @@ export async function POST(request, { params }) {
   const { id } = await params;
   const access = await requireWorkspaceMember(prisma, id, "MANAGER");
   if (access.error) return errorResponse(access.error, access.status);
+
+  const rate = await enforceRateLimit(
+    request,
+    [
+      {
+        name: "invite-create:user-workspace",
+        identity: `${access.userId}:${id}`,
+        limit: envRateLimit("RATE_LIMIT_INVITE_CREATE_PER_HOUR", 20),
+        windowMs: RATE_LIMIT_WINDOWS.hour,
+      },
+    ],
+    { message: "Too many invitation attempts. Please try again later." },
+  );
+  if (!rate.allowed) return rate.response;
 
   let body;
   try {
@@ -83,9 +103,10 @@ export async function POST(request, { params }) {
         }
       }
 
+      const token = generateInvitationToken();
       const created = await tx.invitation.create({
         data: {
-          token: generateInvitationToken(),
+          tokenHash: hashInvitationToken(token),
           workspaceId: id,
           email: email || null,
           role,
@@ -104,7 +125,7 @@ export async function POST(request, { params }) {
         metadata: { email: created.email, role, specialization },
       });
 
-      return { invitation: created };
+      return { invitation: created, token };
     });
 
     if (invitation.duplicate) {
@@ -112,7 +133,7 @@ export async function POST(request, { params }) {
     }
 
     const created = invitation.invitation;
-    const token = created.token;
+    const token = invitation.token;
     const webhookUrl = process.env.INVITATION_WEBHOOK_URL;
     let delivered = false;
     if (webhookUrl && email) {
@@ -147,7 +168,7 @@ export async function POST(request, { params }) {
     return Response.json(
       {
         id: created.id,
-        token: created.token,
+        token,
         email: created.email,
         role: created.role,
         specialization: created.specialization,
@@ -159,7 +180,7 @@ export async function POST(request, { params }) {
     );
   } catch (error) {
     if (error && typeof error === "object" && error.code === "P2002") {
-      return errorResponse("An active invitation already exists for this email.", 409);
+      return errorResponse("Unable to create invitation. Please try again.", 409);
     }
     logApiError("Invitation", "create", error);
     return errorResponse("Unable to create invitation. Please try again.", 500);

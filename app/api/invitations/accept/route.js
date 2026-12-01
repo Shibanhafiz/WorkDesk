@@ -2,7 +2,12 @@ import { prisma } from "@/app/lib/prisma";
 import { errorResponse, logApiError } from "@/app/lib/taskApiResponse";
 import { getSessionUser } from "@/app/lib/session";
 import { acceptWorkspaceInvitation } from "@/app/lib/invitationAcceptance";
-import { checkRateLimit, envRateLimit, getClientKey } from "@/app/lib/rateLimit";
+import {
+  RATE_LIMIT_WINDOWS,
+  enforceRateLimit,
+  envRateLimit,
+  getClientKey,
+} from "@/app/lib/rateLimit";
 
 /**
  * POST /api/invitations/accept — accept by token using the session user.
@@ -19,16 +24,26 @@ export async function POST(request) {
     return errorResponse("Request body must be valid JSON.", 400);
   }
 
-  const rate = checkRateLimit(`invite-accept:${getClientKey(request)}`, {
-    limit: envRateLimit("RATE_LIMIT_INVITE_ACCEPT_PER_HOUR", 10),
-    windowMs: 60 * 60 * 1000,
-  });
-  if (!rate.allowed) {
-    return Response.json(
-      { error: "Too many attempts. Please try again later." },
-      { status: 429, headers: { "Retry-After": String(rate.retryAfter) } },
-    );
-  }
+  const clientKey = getClientKey(request);
+  const rate = await enforceRateLimit(
+    request,
+    [
+      {
+        name: "invite-accept:ip",
+        identity: clientKey,
+        limit: envRateLimit("RATE_LIMIT_INVITE_ACCEPT_PER_HOUR", 10),
+        windowMs: RATE_LIMIT_WINDOWS.hour,
+      },
+      {
+        name: "invite-accept:user",
+        identity: user.id,
+        limit: envRateLimit("RATE_LIMIT_INVITE_ACCEPT_PER_HOUR", 10),
+        windowMs: RATE_LIMIT_WINDOWS.hour,
+      },
+    ],
+    { message: "Too many attempts. Please try again later." },
+  );
+  if (!rate.allowed) return rate.response;
 
   const result = await acceptWorkspaceInvitation(prisma, user, body?.token);
   if (result.error) {

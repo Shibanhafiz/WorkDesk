@@ -313,8 +313,12 @@ export default function OnboardingPage() {
     }
   }
 
-  async function copyInviteLink(token) {
-    const link = `${window.location.origin}/invite/${token}`;
+  async function copyInviteLink(invitation) {
+    if (!invitation?.token) {
+      setError("This invitation link is no longer available. Create or resend it to get a new link.");
+      return;
+    }
+    const link = `${window.location.origin}/invite/${invitation.token}`;
     try {
       await navigator.clipboard.writeText(link);
       setSavedAt(new Date());
@@ -589,13 +593,17 @@ export default function OnboardingPage() {
                           <span>
                             {invitation.email || "Anyone with the link"} · {invitation.role}
                           </span>
-                          <button
-                            type="button"
-                            onClick={() => copyInviteLink(invitation.token)}
-                            className="text-link-button"
-                          >
-                            Copy link
-                          </button>
+                          {invitation.token ? (
+                            <button
+                              type="button"
+                              onClick={() => copyInviteLink(invitation)}
+                              className="text-link-button"
+                            >
+                              Copy link
+                            </button>
+                          ) : (
+                            <span className="section-description">Resend to issue a new link</span>
+                          )}
                         </li>
                       ))}
                     </ul>

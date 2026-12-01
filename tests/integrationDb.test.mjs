@@ -10,7 +10,11 @@ import { PrismaClient } from "../generated/prisma/client.ts";
 import { hashSessionToken, SHORT_SESSION_TTL_SECONDS } from "../app/lib/sessionToken.js";
 import { acceptWorkspaceInvitation } from "../app/lib/invitationAcceptance.js";
 import { hashPasswordResetToken, createPasswordResetToken } from "../app/lib/passwordReset.js";
-import { isInvitationExpired } from "../app/lib/invitationToken.js";
+import {
+  generateInvitationToken,
+  hashInvitationToken,
+  isInvitationExpired,
+} from "../app/lib/invitationToken.js";
 import { parsePagination } from "../app/lib/pagination.js";
 import { isUpcoming } from "../app/lib/myTasks.js";
 import { groupTasksByDueDate } from "../app/lib/taskInsights.js";
@@ -128,10 +132,11 @@ test("invitation acceptance is single-use and scoped to the invited email", asyn
   const other = await createUser("other@example.invalid");
   const workspace = await createWorkspaceWithAdmin(inviter);
 
+  const rawToken = generateInvitationToken();
   const invitation = await prisma.invitation.create({
-    data: {
-      token: "invite-token-one",
-      workspaceId: workspace.id,
+        data: {
+          tokenHash: hashInvitationToken(rawToken),
+          workspaceId: workspace.id,
       email: invitee.email,
       role: "MANAGER",
       invitedById: inviter.id,
@@ -139,17 +144,20 @@ test("invitation acceptance is single-use and scoped to the invited email", asyn
     },
   });
 
-  assert.strictEqual((await acceptWorkspaceInvitation(prisma, other, invitation.token)).status, 403);
-  const first = await acceptWorkspaceInvitation(prisma, invitee, invitation.token);
+  assert.strictEqual((await acceptWorkspaceInvitation(prisma, other, rawToken)).status, 403);
+  const first = await acceptWorkspaceInvitation(prisma, invitee, rawToken);
   assert.strictEqual(first.error, undefined);
   assert.strictEqual(first.role, "MANAGER");
-  const second = await acceptWorkspaceInvitation(prisma, invitee, invitation.token);
+  const second = await acceptWorkspaceInvitation(prisma, invitee, rawToken);
   assert.strictEqual(second.status, 410);
 
   const membership = await prisma.workspaceMember.findFirst({
     where: { userId: invitee.id, workspaceId: workspace.id },
   });
   assert.strictEqual(membership?.role, "MANAGER");
+  const stored = await prisma.invitation.findUnique({ where: { id: invitation.id } });
+  assert.strictEqual(stored.tokenHash, hashInvitationToken(rawToken));
+  assert.notStrictEqual(stored.tokenHash, rawToken);
 });
 
 test("expired and rejected invitations cannot be accepted", async () => {
@@ -157,29 +165,31 @@ test("expired and rejected invitations cannot be accepted", async () => {
   const invitee = await createUser("expired-invitee@example.invalid");
   const workspace = await createWorkspaceWithAdmin(inviter);
 
+  const expiredToken = generateInvitationToken();
   const expired = await prisma.invitation.create({
-    data: {
-      token: "invite-token-expired",
-      workspaceId: workspace.id,
+        data: {
+          tokenHash: hashInvitationToken(expiredToken),
+          workspaceId: workspace.id,
       email: invitee.email,
       invitedById: inviter.id,
       expiresAt: new Date(Date.now() - 1000),
     },
   });
   assert.strictEqual(isInvitationExpired(expired.expiresAt), true);
-  assert.strictEqual((await acceptWorkspaceInvitation(prisma, invitee, expired.token)).status, 410);
+  assert.strictEqual((await acceptWorkspaceInvitation(prisma, invitee, expiredToken)).status, 410);
 
-  const rejected = await prisma.invitation.create({
-    data: {
-      token: "invite-token-rejected",
-      workspaceId: workspace.id,
+  const rejectedToken = generateInvitationToken();
+  await prisma.invitation.create({
+        data: {
+          tokenHash: hashInvitationToken(rejectedToken),
+          workspaceId: workspace.id,
       email: invitee.email,
       invitedById: inviter.id,
       expiresAt: new Date(Date.now() + 60_000),
       rejectedAt: new Date(),
     },
   });
-  assert.strictEqual((await acceptWorkspaceInvitation(prisma, invitee, rejected.token)).status, 410);
+  assert.strictEqual((await acceptWorkspaceInvitation(prisma, invitee, rejectedToken)).status, 410);
 });
 
 test("pagination is bounded and dates use one seven-day window", () => {
