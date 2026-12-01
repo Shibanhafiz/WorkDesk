@@ -8,7 +8,12 @@ import {
   validateRememberFlag,
 } from "@/app/lib/password";
 import { createSession, sessionCookieOptions, SESSION_COOKIE } from "@/app/lib/session";
-import { checkRateLimit, envRateLimit, getClientKey } from "@/app/lib/rateLimit";
+import {
+  RATE_LIMIT_WINDOWS,
+  enforceRateLimit,
+  envRateLimit,
+  getClientKey,
+} from "@/app/lib/rateLimit";
 
 /**
  * POST /api/auth/login
@@ -30,16 +35,26 @@ export async function POST(request) {
   }
 
   const { email, password } = validation.data;
-  const rate = checkRateLimit(
-    `login:${getClientKey(request)}:${email}`,
-      { limit: envRateLimit("RATE_LIMIT_LOGIN_PER_15MIN", 8), windowMs: 15 * 60 * 1000 },
+  const clientKey = getClientKey(request);
+  const rate = await enforceRateLimit(
+    request,
+    [
+      {
+        name: "login:ip",
+        identity: clientKey,
+        limit: envRateLimit("RATE_LIMIT_LOGIN_IP_PER_15MIN", 30),
+        windowMs: RATE_LIMIT_WINDOWS.fifteenMinutes,
+      },
+      {
+        name: "login:account",
+        identity: `${clientKey}:${email}`,
+        limit: envRateLimit("RATE_LIMIT_LOGIN_PER_15MIN", 8),
+        windowMs: RATE_LIMIT_WINDOWS.fifteenMinutes,
+      },
+    ],
+    { message: "Too many sign-in attempts. Please try again later." },
   );
-  if (!rate.allowed) {
-    return Response.json(
-      { error: "Too many sign-in attempts. Please try again later." },
-      { status: 429, headers: { "Retry-After": String(rate.retryAfter) } },
-    );
-  }
+  if (!rate.allowed) return rate.response;
 
   try {
     const user = await prisma.user.findUnique({ where: { email } });

@@ -4,6 +4,11 @@ import { requireTaskMember } from "@/app/lib/session";
 import { readAttachmentFile, deleteAttachmentFile } from "@/app/lib/attachmentStorage";
 import { can } from "@/app/lib/workspacePermissions";
 import { recordActivity, ACTIVITY_TYPES } from "@/app/lib/activityLog";
+import {
+  RATE_LIMIT_WINDOWS,
+  enforceRateLimit,
+  envRateLimit,
+} from "@/app/lib/rateLimit";
 
 function escapeFileName(name) {
   return String(name).replace(/["\\\r\n]/g, "_");
@@ -33,10 +38,24 @@ export async function GET(_request, { params }) {
   }
 }
 
-export async function DELETE(_request, { params }) {
+export async function DELETE(request, { params }) {
   const { id, attachmentId } = await params;
   const access = await requireTaskMember(prisma, id, "MEMBER");
   if (access.error) return errorResponse(access.error, access.status);
+
+  const rate = await enforceRateLimit(
+    request,
+    [
+      {
+        name: "attachment-delete:user-workspace",
+        identity: `${access.userId}:${access.workspaceId}`,
+        limit: envRateLimit("RATE_LIMIT_ATTACHMENT_DELETE_PER_HOUR", 30),
+        windowMs: RATE_LIMIT_WINDOWS.hour,
+      },
+    ],
+    { message: "Too many attachment changes. Please try again later." },
+  );
+  if (!rate.allowed) return rate.response;
 
   try {
     const attachment = await prisma.attachment.findFirst({ where: { id: attachmentId, taskId: id } });

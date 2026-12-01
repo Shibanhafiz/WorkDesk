@@ -1,3 +1,6 @@
+import { resolveDatabaseConfig } from "../app/lib/databaseConfig.js";
+import { resolveRateLimitStoreConfig } from "../app/lib/rateLimitStore.js";
+
 const problems = [];
 
 if (process.env.NODE_ENV !== "production") {
@@ -5,8 +8,13 @@ if (process.env.NODE_ENV !== "production") {
   process.exit(0);
 }
 
-if (!process.env.DATABASE_URL || process.env.DATABASE_URL.startsWith("file:")) {
-  problems.push("DATABASE_URL must point to a managed, non-SQLite database.");
+try {
+  const databaseConfig = resolveDatabaseConfig(process.env);
+  if (databaseConfig.provider !== "postgresql") {
+    problems.push("DATABASE_PROVIDER must be postgresql in production.");
+  }
+} catch (error) {
+  problems.push(error instanceof Error ? error.message : "Database configuration is invalid.");
 }
 if (
   !process.env.PASSWORD_RESET_WEBHOOK_URL ||
@@ -21,10 +29,23 @@ if (!["true", "false"].includes(process.env.TRUST_PROXY_HEADERS ?? "false")) {
   problems.push("TRUST_PROXY_HEADERS must be \"true\" or \"false\".");
 }
 if (process.env.TRUST_PROXY_HEADERS === "true") {
-  console.error("WARNING: TRUST_PROXY_HEADERS=true requires a reverse proxy that overwrites X-Forwarded-For/X-Real-IP.");
+  const hops = process.env.TRUSTED_PROXY_HOPS ?? "1";
+  if (!/^\d+$/.test(hops) || Number.parseInt(hops, 10) < 1 || Number.parseInt(hops, 10) > 10) {
+    problems.push("TRUSTED_PROXY_HOPS must be an integer between 1 and 10.");
+  }
+  console.error("WARNING: TRUST_PROXY_HEADERS=true requires a reverse proxy that overwrites or appends X-Forwarded-For/X-Real-IP from the trusted edge.");
 }
-if (process.env.RATE_LIMIT_SHARED_STORE_CONFIGURED !== "true") {
-  problems.push("A shared atomic rate-limit store must be configured for production.");
+
+const rateLimitStore = resolveRateLimitStoreConfig(process.env);
+if (rateLimitStore.type !== "redis") {
+  problems.push("RATE_LIMIT_REDIS_URL must be configured with a valid redis:// or rediss:// URL.");
+} else {
+  if (!rateLimitStore.redis.useTls) {
+    console.error("WARNING: RATE_LIMIT_REDIS_URL does not use TLS; use rediss:// for cross-network shared-store traffic.");
+  }
+  if (!rateLimitStore.redis.password) {
+    console.error("WARNING: RATE_LIMIT_REDIS_URL has no credentials; ensure the store is isolated to trusted networks.");
+  }
 }
 
 if (problems.length > 0) {

@@ -16,6 +16,11 @@ import {
 import { recordActivity, ACTIVITY_TYPES } from "@/app/lib/activityLog";
 import { can } from "@/app/lib/workspacePermissions";
 import { isJsonObjectBody } from "@/app/lib/requestBody";
+import {
+  RATE_LIMIT_WINDOWS,
+  enforceRateLimit,
+  envRateLimit,
+} from "@/app/lib/rateLimit";
 
 class ConcurrentTransitionError extends Error {}
 
@@ -29,6 +34,20 @@ export async function POST(request, { params }) {
 
   const access = await requireTaskMember(prisma, id, "MEMBER");
   if (access.error) return errorResponse(access.error, access.status);
+
+  const rate = await enforceRateLimit(
+    request,
+    [
+      {
+        name: "task-transition:user-workspace",
+        identity: `${access.userId}:${access.workspaceId}`,
+        limit: envRateLimit("RATE_LIMIT_TASK_TRANSITION_PER_HOUR", 120),
+        windowMs: RATE_LIMIT_WINDOWS.hour,
+      },
+    ],
+    { message: "Too many task status updates. Please try again later." },
+  );
+  if (!rate.allowed) return rate.response;
 
   let body;
   try {

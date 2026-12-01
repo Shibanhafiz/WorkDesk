@@ -4,6 +4,11 @@ import { validateProjectInput } from "@/app/lib/projectValidation";
 import { getSessionUser, requireWorkspaceMember } from "@/app/lib/session";
 import { recordActivity, ACTIVITY_TYPES } from "@/app/lib/activityLog";
 import { paginationHeaders, parsePagination } from "@/app/lib/pagination";
+import {
+  RATE_LIMIT_WINDOWS,
+  enforceRateLimit,
+  envRateLimit,
+} from "@/app/lib/rateLimit";
 
 const PROJECT_STATUSES = new Set(["PLANNING", "ACTIVE", "COMPLETED", "ARCHIVED"]);
 
@@ -70,6 +75,20 @@ export async function POST(request) {
       access.status,
     );
   }
+
+  const rate = await enforceRateLimit(
+    request,
+    [
+      {
+        name: "project-create:user-workspace",
+        identity: `${access.userId}:${workspaceId}`,
+        limit: envRateLimit("RATE_LIMIT_PROJECT_CREATE_PER_HOUR", 30),
+        windowMs: RATE_LIMIT_WINDOWS.hour,
+      },
+    ],
+    { message: "Too many project creation attempts. Please try again later." },
+  );
+  if (!rate.allowed) return rate.response;
 
   let input;
   try {

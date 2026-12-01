@@ -3,11 +3,30 @@ import { errorResponse, logApiError } from "@/app/lib/taskApiResponse";
 import { requireTaskMember } from "@/app/lib/session";
 import { can } from "@/app/lib/workspacePermissions";
 import { recordActivity, ACTIVITY_TYPES } from "@/app/lib/activityLog";
+import {
+  RATE_LIMIT_WINDOWS,
+  enforceRateLimit,
+  envRateLimit,
+} from "@/app/lib/rateLimit";
 
-export async function DELETE(_request, { params }) {
+export async function DELETE(request, { params }) {
   const { id, linkId } = await params;
   const access = await requireTaskMember(prisma, id, "MEMBER");
   if (access.error) return errorResponse(access.error, access.status);
+
+  const rate = await enforceRateLimit(
+    request,
+    [
+      {
+        name: "link-write:user-workspace",
+        identity: `${access.userId}:${access.workspaceId}`,
+        limit: envRateLimit("RATE_LIMIT_LINK_WRITE_PER_HOUR", 60),
+        windowMs: RATE_LIMIT_WINDOWS.hour,
+      },
+    ],
+    { message: "Too many link changes. Please try again later." },
+  );
+  if (!rate.allowed) return rate.response;
 
   try {
     const link = await prisma.taskLink.findFirst({

@@ -8,6 +8,11 @@ import {
   createNotificationOnce,
   NOTIFICATION_TYPES,
 } from "@/app/lib/notifications";
+import {
+  RATE_LIMIT_WINDOWS,
+  enforceRateLimit,
+  envRateLimit,
+} from "@/app/lib/rateLimit";
 
 const includeCreator = {
   createdBy: { select: { id: true, name: true, email: true } },
@@ -46,6 +51,20 @@ export async function POST(request, { params }) {
   const { id } = await params;
   const access = await requireTaskMember(prisma, id, "MEMBER");
   if (access.error) return errorResponse(access.error, access.status);
+
+  const rate = await enforceRateLimit(
+    request,
+    [
+      {
+        name: "link-write:user-workspace",
+        identity: `${access.userId}:${access.workspaceId}`,
+        limit: envRateLimit("RATE_LIMIT_LINK_WRITE_PER_HOUR", 60),
+        windowMs: RATE_LIMIT_WINDOWS.hour,
+      },
+    ],
+    { message: "Too many link changes. Please try again later." },
+  );
+  if (!rate.allowed) return rate.response;
 
   let body;
   try {

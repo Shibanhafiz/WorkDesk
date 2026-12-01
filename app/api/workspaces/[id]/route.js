@@ -2,6 +2,11 @@ import { prisma } from "@/app/lib/prisma";
 import { errorResponse, logApiError } from "@/app/lib/taskApiResponse";
 import { requireWorkspaceMember } from "@/app/lib/session";
 import { isJsonObjectBody } from "@/app/lib/requestBody";
+import {
+  RATE_LIMIT_WINDOWS,
+  enforceRateLimit,
+  envRateLimit,
+} from "@/app/lib/rateLimit";
 
 export async function GET(_request, { params }) {
   const { id } = await params;
@@ -30,6 +35,20 @@ export async function PATCH(request, { params }) {
   const { id } = await params;
   const access = await requireWorkspaceMember(prisma, id, "ADMIN");
   if (access.error) return errorResponse(access.error, access.status);
+
+  const rate = await enforceRateLimit(
+    request,
+    [
+      {
+        name: "workspace-update:user-workspace",
+        identity: `${access.userId}:${id}`,
+        limit: envRateLimit("RATE_LIMIT_WORKSPACE_UPDATE_PER_HOUR", 30),
+        windowMs: RATE_LIMIT_WINDOWS.hour,
+      },
+    ],
+    { message: "Too many workspace changes. Please try again later." },
+  );
+  if (!rate.allowed) return rate.response;
 
   let body;
   try {
@@ -75,10 +94,24 @@ export async function PATCH(request, { params }) {
   }
 }
 
-export async function DELETE(_request, { params }) {
+export async function DELETE(request, { params }) {
   const { id } = await params;
   const access = await requireWorkspaceMember(prisma, id, "ADMIN");
   if (access.error) return errorResponse(access.error, access.status);
+
+  const rate = await enforceRateLimit(
+    request,
+    [
+      {
+        name: "workspace-delete:user-workspace",
+        identity: `${access.userId}:${id}`,
+        limit: envRateLimit("RATE_LIMIT_WORKSPACE_UPDATE_PER_HOUR", 30),
+        windowMs: RATE_LIMIT_WINDOWS.hour,
+      },
+    ],
+    { message: "Too many workspace changes. Please try again later." },
+  );
+  if (!rate.allowed) return rate.response;
 
   try {
     const result = await prisma.$transaction(async (tx) => {

@@ -8,6 +8,11 @@ import {
 import { getSessionUser } from "@/app/lib/session";
 import { recordActivity, ACTIVITY_TYPES } from "@/app/lib/activityLog";
 import { can } from "@/app/lib/workspacePermissions";
+import {
+  RATE_LIMIT_WINDOWS,
+  enforceRateLimit,
+  envRateLimit,
+} from "@/app/lib/rateLimit";
 
 function isRecordNotFound(error) {
   return error && typeof error === "object" && error.code === "P2025";
@@ -68,6 +73,20 @@ export async function PATCH(request, { params }) {
   if (!membership || !can(membership.role, "MANAGER")) {
     return errorResponse("Only managers and admins can edit projects.", 403);
   }
+
+  const rate = await enforceRateLimit(
+    request,
+    [
+      {
+        name: "project-update:user-workspace",
+        identity: `${user.id}:${access.project.workspaceId}`,
+        limit: envRateLimit("RATE_LIMIT_PROJECT_UPDATE_PER_HOUR", 60),
+        windowMs: RATE_LIMIT_WINDOWS.hour,
+      },
+    ],
+    { message: "Too many project changes. Please try again later." },
+  );
+  if (!rate.allowed) return rate.response;
 
   let input;
   try {

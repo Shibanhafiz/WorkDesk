@@ -1,6 +1,11 @@
 import { prisma } from "@/app/lib/prisma";
 import { errorResponse, logApiError } from "@/app/lib/taskApiResponse";
-import { checkRateLimit, envRateLimit, getClientKey } from "@/app/lib/rateLimit";
+import {
+  RATE_LIMIT_WINDOWS,
+  enforceRateLimit,
+  envRateLimit,
+  getClientKey,
+} from "@/app/lib/rateLimit";
 import {
   createPasswordResetToken,
   hashPasswordResetToken,
@@ -20,16 +25,26 @@ export async function POST(request) {
   if (validation.error) return errorResponse(validation.error, 400);
 
   const { email } = validation.data;
-  const rate = checkRateLimit(
-    `reset-request:${getClientKey(request)}:${email}`,
-    { limit: envRateLimit("RATE_LIMIT_RESET_REQUEST_PER_HOUR", 5), windowMs: 60 * 60 * 1000 },
+  const clientKey = getClientKey(request);
+  const rate = await enforceRateLimit(
+    request,
+    [
+      {
+        name: "reset-request:ip",
+        identity: clientKey,
+        limit: envRateLimit("RATE_LIMIT_RESET_REQUEST_IP_PER_HOUR", 10),
+        windowMs: RATE_LIMIT_WINDOWS.hour,
+      },
+      {
+        name: "reset-request:account",
+        identity: `${clientKey}:${email}`,
+        limit: envRateLimit("RATE_LIMIT_RESET_REQUEST_PER_HOUR", 5),
+        windowMs: RATE_LIMIT_WINDOWS.hour,
+      },
+    ],
+    { message: "Too many requests. Please try again later." },
   );
-  if (!rate.allowed) {
-    return Response.json(
-      { error: "Too many requests. Please try again later." },
-      { status: 429, headers: { "Retry-After": String(rate.retryAfter) } },
-    );
-  }
+  if (!rate.allowed) return rate.response;
 
   const webhookUrl = process.env.PASSWORD_RESET_WEBHOOK_URL;
 

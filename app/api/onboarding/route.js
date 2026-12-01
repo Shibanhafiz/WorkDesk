@@ -7,6 +7,11 @@ import {
   parseOnboardingData,
 } from "@/app/lib/onboardingValidation";
 import { isJsonObjectBody } from "@/app/lib/requestBody";
+import {
+  RATE_LIMIT_WINDOWS,
+  enforceRateLimit,
+  envRateLimit,
+} from "@/app/lib/rateLimit";
 
 export async function GET() {
   const caller = await getSessionUser(prisma);
@@ -47,6 +52,20 @@ export async function GET() {
 export async function PATCH(request) {
   const caller = await getSessionUser(prisma);
   if (!caller) return errorResponse("Authentication required.", 401);
+
+  const rate = await enforceRateLimit(
+    request,
+    [
+      {
+        name: "onboarding-update:user",
+        identity: caller.id,
+        limit: envRateLimit("RATE_LIMIT_ONBOARDING_UPDATE_PER_HOUR", 120),
+        windowMs: RATE_LIMIT_WINDOWS.hour,
+      },
+    ],
+    { message: "Too many onboarding updates. Please try again later." },
+  );
+  if (!rate.allowed) return rate.response;
 
   let body;
   try {

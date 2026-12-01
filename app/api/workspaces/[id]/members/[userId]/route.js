@@ -3,6 +3,11 @@ import { errorResponse, logApiError } from "@/app/lib/taskApiResponse";
 import { requireWorkspaceMember } from "@/app/lib/session";
 import { SPECIALIZATIONS } from "@/app/lib/workspacePermissions";
 import { recordActivity, ACTIVITY_TYPES } from "@/app/lib/activityLog";
+import {
+  RATE_LIMIT_WINDOWS,
+  enforceRateLimit,
+  envRateLimit,
+} from "@/app/lib/rateLimit";
 
 const VALID_ROLES = ["ADMIN", "MANAGER", "MEMBER"];
 const VALID_SPECIALIZATIONS = new Set([
@@ -21,6 +26,20 @@ export async function PATCH(request, { params }) {
   const { id, userId: targetUserId } = await params;
   const access = await requireWorkspaceMember(prisma, id, "ADMIN");
   if (access.error) return errorResponse(access.error, access.status);
+
+  const rate = await enforceRateLimit(
+    request,
+    [
+      {
+        name: "member-update:user-workspace",
+        identity: `${access.userId}:${id}`,
+        limit: envRateLimit("RATE_LIMIT_MEMBER_UPDATE_PER_HOUR", 30),
+        windowMs: RATE_LIMIT_WINDOWS.hour,
+      },
+    ],
+    { message: "Too many member changes. Please try again later." },
+  );
+  if (!rate.allowed) return rate.response;
 
   let body;
   try {
@@ -114,10 +133,24 @@ export async function PATCH(request, { params }) {
 /**
  * DELETE /api/workspaces/[id]/members/[userId] — ADMIN only.
  */
-export async function DELETE(_request, { params }) {
+export async function DELETE(request, { params }) {
   const { id, userId: targetUserId } = await params;
   const access = await requireWorkspaceMember(prisma, id, "ADMIN");
   if (access.error) return errorResponse(access.error, access.status);
+
+  const rate = await enforceRateLimit(
+    request,
+    [
+      {
+        name: "member-update:user-workspace",
+        identity: `${access.userId}:${id}`,
+        limit: envRateLimit("RATE_LIMIT_MEMBER_UPDATE_PER_HOUR", 30),
+        windowMs: RATE_LIMIT_WINDOWS.hour,
+      },
+    ],
+    { message: "Too many member changes. Please try again later." },
+  );
+  if (!rate.allowed) return rate.response;
 
   try {
     await prisma.$transaction(async (tx) => {

@@ -11,6 +11,11 @@ import { recordActivity, ACTIVITY_TYPES } from "@/app/lib/activityLog";
 import { isJsonObjectBody } from "@/app/lib/requestBody";
 import { paginationHeaders, parsePagination } from "@/app/lib/pagination";
 import { isValidProjectId } from "@/app/lib/projectValidation";
+import {
+  RATE_LIMIT_WINDOWS,
+  enforceRateLimit,
+  envRateLimit,
+} from "@/app/lib/rateLimit";
 
 const TASK_STATUSES = new Set([
   "TODO",
@@ -144,6 +149,20 @@ export async function POST(request) {
 
   const access = await requireWorkspaceMember(prisma, workspaceId, "MEMBER");
   if (access.error) return errorResponse(access.error, access.status);
+
+  const rate = await enforceRateLimit(
+    request,
+    [
+      {
+        name: "task-create:user-workspace",
+        identity: `${access.userId}:${workspaceId}`,
+        limit: envRateLimit("RATE_LIMIT_TASK_CREATE_PER_HOUR", 60),
+        windowMs: RATE_LIMIT_WINDOWS.hour,
+      },
+    ],
+    { message: "Too many task creation attempts. Please try again later." },
+  );
+  if (!rate.allowed) return rate.response;
 
   try {
     const assignment = await authorizeAssignment(prisma, {

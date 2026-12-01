@@ -9,6 +9,11 @@ import {
 } from "@/app/lib/notifications";
 import { recordActivity, ACTIVITY_TYPES } from "@/app/lib/activityLog";
 import { isJsonObjectBody } from "@/app/lib/requestBody";
+import {
+  RATE_LIMIT_WINDOWS,
+  enforceRateLimit,
+  envRateLimit,
+} from "@/app/lib/rateLimit";
 
 function isRecordNotFound(error) {
   return error && typeof error === "object" && error.code === "P2025";
@@ -73,6 +78,20 @@ export async function PATCH(request, { params }) {
     return errorResponse("You cannot edit this task.", 403);
   }
 
+  const rate = await enforceRateLimit(
+    request,
+    [
+      {
+        name: "task-update:user-workspace",
+        identity: `${access.userId}:${task.workspaceId}`,
+        limit: envRateLimit("RATE_LIMIT_TASK_UPDATE_PER_HOUR", 120),
+        windowMs: RATE_LIMIT_WINDOWS.hour,
+      },
+    ],
+    { message: "Too many task updates. Please try again later." },
+  );
+  if (!rate.allowed) return rate.response;
+
   try {
     if (validation.data.projectId) {
       const project = await prisma.project.findFirst({
@@ -134,7 +153,7 @@ export async function PATCH(request, { params }) {
   }
 }
 
-export async function DELETE(_request, { params }) {
+export async function DELETE(request, { params }) {
   const { id } = await params;
   if (!isValidTaskId(id)) return errorResponse("Task ID must be a valid CUID.", 400);
 
@@ -143,6 +162,20 @@ export async function DELETE(_request, { params }) {
 
   const access = await requireWorkspaceMember(prisma, task.workspaceId, "MANAGER");
   if (access.error) return errorResponse(access.error, access.status);
+
+  const rate = await enforceRateLimit(
+    request,
+    [
+      {
+        name: "task-delete:user-workspace",
+        identity: `${access.userId}:${task.workspaceId}`,
+        limit: envRateLimit("RATE_LIMIT_TASK_DELETE_PER_HOUR", 30),
+        windowMs: RATE_LIMIT_WINDOWS.hour,
+      },
+    ],
+    { message: "Too many task deletion attempts. Please try again later." },
+  );
+  if (!rate.allowed) return rate.response;
 
   try {
     await prisma.task.delete({ where: { id } });

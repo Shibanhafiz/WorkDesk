@@ -4,6 +4,11 @@ import { requireTaskMember } from "@/app/lib/session";
 import { validateIssueInput } from "@/app/lib/issueValidation";
 import { canUpdateIssue } from "@/app/lib/issuePermissions";
 import { recordActivity, ACTIVITY_TYPES } from "@/app/lib/activityLog";
+import {
+  RATE_LIMIT_WINDOWS,
+  enforceRateLimit,
+  envRateLimit,
+} from "@/app/lib/rateLimit";
 
 const includeRelations = {
   createdBy: { select: { id: true, name: true, email: true } },
@@ -29,6 +34,20 @@ export async function PATCH(request, { params }) {
   const { id, issueId } = await params;
   const access = await requireTaskMember(prisma, id, "MEMBER");
   if (access.error) return errorResponse(access.error, access.status);
+
+  const rate = await enforceRateLimit(
+    request,
+    [
+      {
+        name: "issue-write:user-workspace",
+        identity: `${access.userId}:${access.workspaceId}`,
+        limit: envRateLimit("RATE_LIMIT_ISSUE_WRITE_PER_HOUR", 60),
+        windowMs: RATE_LIMIT_WINDOWS.hour,
+      },
+    ],
+    { message: "Too many issue changes. Please try again later." },
+  );
+  if (!rate.allowed) return rate.response;
 
   let body;
   try {

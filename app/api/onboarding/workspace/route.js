@@ -3,10 +3,29 @@ import { errorResponse, logApiError } from "@/app/lib/taskApiResponse";
 import { getSessionUser } from "@/app/lib/session";
 import { validateWorkspaceChoiceInput } from "@/app/lib/onboardingValidation";
 import { acceptWorkspaceInvitation } from "@/app/lib/invitationAcceptance";
+import {
+  RATE_LIMIT_WINDOWS,
+  enforceRateLimit,
+  envRateLimit,
+} from "@/app/lib/rateLimit";
 
 export async function POST(request) {
   const caller = await getSessionUser(prisma);
   if (!caller) return errorResponse("Authentication required.", 401);
+
+  const rate = await enforceRateLimit(
+    request,
+    [
+      {
+        name: "workspace-create:user",
+        identity: caller.id,
+        limit: envRateLimit("RATE_LIMIT_WORKSPACE_CREATE_PER_HOUR", 10),
+        windowMs: RATE_LIMIT_WINDOWS.hour,
+      },
+    ],
+    { message: "Too many workspace creation attempts. Please try again later." },
+  );
+  if (!rate.allowed) return rate.response;
 
   let body;
   try {

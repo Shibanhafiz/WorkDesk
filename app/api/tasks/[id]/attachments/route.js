@@ -8,6 +8,11 @@ import {
 import { saveAttachmentFile, deleteAttachmentFile } from "@/app/lib/attachmentStorage";
 import { recordActivity, ACTIVITY_TYPES } from "@/app/lib/activityLog";
 import { createNotificationOnce, NOTIFICATION_TYPES } from "@/app/lib/notifications";
+import {
+  RATE_LIMIT_WINDOWS,
+  enforceRateLimit,
+  envRateLimit,
+} from "@/app/lib/rateLimit";
 
 const includeUploader = { uploader: { select: { id: true, name: true, email: true } } };
 
@@ -40,6 +45,20 @@ export async function POST(request, { params }) {
   const { id } = await params;
   const access = await requireTaskMember(prisma, id, "MEMBER");
   if (access.error) return errorResponse(access.error, access.status);
+
+  const rate = await enforceRateLimit(
+    request,
+    [
+      {
+        name: "attachment-upload:user-workspace",
+        identity: `${access.userId}:${access.workspaceId}`,
+        limit: envRateLimit("RATE_LIMIT_ATTACHMENT_UPLOAD_PER_HOUR", 20),
+        windowMs: RATE_LIMIT_WINDOWS.hour,
+      },
+    ],
+    { message: "Too many attachment uploads. Please try again later." },
+  );
+  if (!rate.allowed) return rate.response;
 
   let formData;
   try {

@@ -3,7 +3,12 @@ import { prisma } from "@/app/lib/prisma";
 import { errorResponse, logApiError } from "@/app/lib/taskApiResponse";
 import { hashPassword, validateRegistrationInput } from "@/app/lib/password";
 import { createSession, sessionCookieOptions, SESSION_COOKIE } from "@/app/lib/session";
-import { checkRateLimit, envRateLimit, getClientKey } from "@/app/lib/rateLimit";
+import {
+  RATE_LIMIT_WINDOWS,
+  enforceRateLimit,
+  envRateLimit,
+  getClientKey,
+} from "@/app/lib/rateLimit";
 
 export async function POST(request) {
   let body;
@@ -17,16 +22,19 @@ export async function POST(request) {
   if (validation.error) return errorResponse(validation.error, 400);
 
   const { name, email, password } = validation.data;
-  const rate = checkRateLimit(`register:${getClientKey(request)}`, {
-    limit: envRateLimit("RATE_LIMIT_REGISTER_PER_HOUR", 10),
-    windowMs: 60 * 60 * 1000,
-  });
-  if (!rate.allowed) {
-    return Response.json(
-      { error: "Too many registration attempts. Please try again later." },
-      { status: 429, headers: { "Retry-After": String(rate.retryAfter) } },
-    );
-  }
+  const rate = await enforceRateLimit(
+    request,
+    [
+      {
+        name: "register:ip",
+        identity: getClientKey(request),
+        limit: envRateLimit("RATE_LIMIT_REGISTER_PER_HOUR", 10),
+        windowMs: RATE_LIMIT_WINDOWS.hour,
+      },
+    ],
+    { message: "Too many registration attempts. Please try again later." },
+  );
+  if (!rate.allowed) return rate.response;
 
   try {
     const existing = await prisma.user.findUnique({ where: { email } });

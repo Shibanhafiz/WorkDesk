@@ -11,6 +11,11 @@ import {
   hashPasswordResetToken,
   PASSWORD_RESET_TTL_SECONDS,
 } from "@/app/lib/passwordReset";
+import {
+  RATE_LIMIT_WINDOWS,
+  enforceRateLimit,
+  envRateLimit,
+} from "@/app/lib/rateLimit";
 
 const VALID_ROLES = ["ADMIN", "MANAGER", "MEMBER"];
 const VALID_SPECIALIZATIONS = new Set([
@@ -29,6 +34,20 @@ export async function POST(request, { params }) {
   const { id } = await params;
   const access = await requireWorkspaceMember(prisma, id, "ADMIN");
   if (access.error) return errorResponse(access.error, access.status);
+
+  const rate = await enforceRateLimit(
+    request,
+    [
+      {
+        name: "member-add:user-workspace",
+        identity: `${access.userId}:${id}`,
+        limit: envRateLimit("RATE_LIMIT_MEMBER_ADD_PER_HOUR", 20),
+        windowMs: RATE_LIMIT_WINDOWS.hour,
+      },
+    ],
+    { message: "Too many member changes. Please try again later." },
+  );
+  if (!rate.allowed) return rate.response;
 
   let body;
   try {
