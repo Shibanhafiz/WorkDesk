@@ -1,0 +1,323 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma-postgres"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Priority {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+enum Specialization {
+  DEVELOPER
+  DESIGNER
+  OTHER
+}
+
+enum Status {
+  TODO
+  IN_PROGRESS
+  TESTING
+  TESTING_FAILED
+  REOPENED
+  DONE
+}
+
+enum ProjectStatus {
+  PLANNING
+  ACTIVE
+  COMPLETED
+  ARCHIVED
+}
+
+enum IssueSeverity {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum IssueResolution {
+  OPEN
+  RESOLVED
+  CLOSED
+}
+
+model Workspace {
+  id          String    @id @default(uuid())
+  name        String
+  description String?
+  isPersonal  Boolean   @default(false)
+  ownerId     String?
+
+  projects    Project[]
+  tasks       Task[]
+  members     WorkspaceMember[]
+  invitations Invitation[]
+  activities  Activity[]
+}
+
+model WorkspaceMember {
+  id          String    @id @default(uuid())
+  userId      String
+  workspaceId String
+  role        String    @default("MEMBER")
+  joinedAt    DateTime  @default(now())
+
+  @@unique([userId, workspaceId])
+
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+}
+
+model Invitation {
+  id             String    @id @default(uuid())
+  tokenHash      String?   @unique
+  workspaceId    String
+  email          String?
+  role           String    @default("MEMBER")
+  specialization String?
+  invitedById    String
+  expiresAt      DateTime
+  acceptedAt     DateTime?
+  rejectedAt     DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  workspace      Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([tokenHash])
+  @@index([workspaceId])
+}
+
+model User {
+  id            String    @id @default(uuid())
+  name          String?
+  email         String    @unique
+  passwordHash  String
+  role          String    @default("MEMBER")
+  specialization Specialization @default(OTHER)
+  avatarUrl     String?
+  onboardingCompleted Boolean @default(false)
+  onboardingStep Int     @default(0)
+  onboardingData String?
+  checklistDismissed Boolean @default(false)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  workspaceId   String?   @unique
+
+  passwordResets PasswordResetToken[]
+  assignedTasks Task[]      @relation("AssignedTasks")
+  createdTasks  Task[]      @relation("CreatedTasks")
+  workspaceMembers WorkspaceMember[]
+  comments       Comment[]
+  notifications  Notification[]
+  activities     Activity[]
+  taskHistory    TaskHistory[]
+
+  issuesCreated  Issue[] @relation("IssuesCreated")
+  issuesResolved Issue[] @relation("IssuesResolved")
+  attachments    Attachment[]
+  createdLinks   TaskLink[] @relation("TaskLinksCreated")
+  sessions       Session[]
+}
+
+model Session {
+  id          String   @id @default(uuid())
+  tokenHash   String   @unique @map("token")
+  userId      String
+  workspaceId String?
+  expiresAt   DateTime
+  createdAt   DateTime @default(now())
+
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model PasswordResetToken {
+  id        String    @id @default(uuid())
+  tokenHash String    @unique
+  userId    String
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model Project {
+  id          String    @id @default(cuid())
+  name        String
+  description String?
+  status      ProjectStatus @default(PLANNING)
+  startDate   DateTime?
+  dueDate     DateTime?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  workspaceId String?
+  workspace   Workspace? @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
+
+  tasks       Task[]
+
+  @@index([workspaceId, status])
+}
+
+model Task {
+  id          String    @id @default(cuid())
+  title       String
+  description String?
+  priority    Priority @default(MEDIUM)
+  status      Status   @default(TODO)
+  dueDate     DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  projectId   String?
+  project     Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+
+  assigneeId  String?
+  assignee    User?      @relation("AssignedTasks", fields: [assigneeId], references: [id])
+
+  createdById String?
+  createdBy   User?      @relation("CreatedTasks", fields: [createdById], references: [id], onDelete: SetNull)
+
+  workspaceId String?
+  workspace   Workspace? @relation(fields: [workspaceId], references: [id])
+
+  comments    Comment[]
+  history     TaskHistory[]
+  reopenCount Int @default(0)
+
+  issues      Issue[]
+  attachments Attachment[]
+  links       TaskLink[]
+
+  @@index([workspaceId, status])
+  @@index([workspaceId, assigneeId])
+  @@index([workspaceId, projectId])
+}
+
+model TaskHistory {
+  id            String    @id @default(cuid())
+  taskId        String
+  fromStatus    Status?
+  toStatus      Status
+  actorId       String
+  reason        String?
+  reviewComment String?
+  createdAt     DateTime  @default(now())
+
+  task  Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  actor User @relation(fields: [actorId], references: [id])
+
+  @@index([taskId, createdAt])
+}
+
+model Comment {
+  id          String    @id @default(cuid())
+  content     String
+  taskId      String
+  authorId    String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  task        Task      @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  author      User      @relation(fields: [authorId], references: [id], onDelete: Cascade)
+
+  @@index([taskId])
+  @@index([authorId])
+}
+
+model Notification {
+  id          String    @id @default(cuid())
+  userId      String
+  type        String
+  title       String
+  body        String?
+  link        String?
+  read        Boolean   @default(false)
+  createdAt   DateTime  @default(now())
+  dedupeKey   String?   @unique
+
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, read])
+}
+
+model Issue {
+  id           String          @id @default(cuid())
+  taskId       String
+  description  String
+  severity     IssueSeverity   @default(MEDIUM)
+  resolution   IssueResolution @default(OPEN)
+  createdById  String
+  resolvedById String?
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+  resolvedAt   DateTime?
+
+  task       Task  @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  createdBy  User  @relation(fields: [createdById], references: [id], name: "IssuesCreated")
+  resolvedBy User? @relation(fields: [resolvedById], references: [id], name: "IssuesResolved")
+
+  @@index([taskId, createdAt])
+}
+
+model Attachment {
+  id          String   @id @default(cuid())
+  taskId      String
+  uploaderId  String
+  fileName    String
+  mimeType    String
+  size        Int
+  storagePath String   @unique
+  createdAt   DateTime @default(now())
+
+  task     Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  uploader User @relation(fields: [uploaderId], references: [id])
+
+  @@index([taskId, createdAt])
+}
+
+model TaskLink {
+  id          String   @id @default(cuid())
+  taskId      String
+  url         String
+  title       String?
+  createdById String?
+  createdAt   DateTime @default(now())
+
+  task      Task  @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  createdBy User? @relation("TaskLinksCreated", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([taskId, createdAt])
+}
+
+model Activity {
+  id          String    @id @default(cuid())
+  workspaceId String
+  actorId     String
+  type        String
+  targetId    String?
+  targetType  String?
+  metadata    String?
+  createdAt   DateTime  @default(now())
+
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  actor       User      @relation(fields: [actorId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, createdAt])
+  @@index([actorId])
+}

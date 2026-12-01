@@ -18,16 +18,17 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci
-      - name: Generate Prisma Client
-        run: npx prisma generate
-      - name: Verify migrations on a clean database
+      - name: Generate SQLite and PostgreSQL Prisma Clients
+        run: npm run db:generate:all
+      - name: Verify SQLite migrations on a clean database
         env:
+          DATABASE_PROVIDER: "sqlite"
           DATABASE_URL: "file:./prisma/ci-clean.db"
         run: |
           rm -f prisma/ci-clean.db
           npx prisma migrate deploy
-          npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --script > /tmp/workdesk-diff.sql
-          grep -q -- "-- This is an empty migration." /tmp/workdesk-diff.sql
+          npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --script > /tmp/workdesk-sqlite-diff.sql
+          grep -q -- "-- This is an empty migration." /tmp/workdesk-sqlite-diff.sql
       - name: Lint
         run: npm run lint
       - name: Unit and isolated database tests
@@ -36,3 +37,40 @@ jobs:
         run: npm run build
       - name: HTTP integration checks
         run: npm run test:http
+
+  postgres-verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: workdesk_stage_c
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d workdesk_stage_c"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Generate SQLite and PostgreSQL Prisma Clients
+        run: npm run db:generate:all
+      - name: Verify PostgreSQL migrations on a disposable database
+        env:
+          DATABASE_PROVIDER: "postgresql"
+          DATABASE_URL: "postgresql://postgres:postgres@localhost:5432/workdesk_stage_c"
+        run: |
+          npx prisma migrate deploy
+          npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.postgresql.prisma --script > /tmp/workdesk-postgres-diff.sql
+          grep -q -- "-- This is an empty migration." /tmp/workdesk-postgres-diff.sql

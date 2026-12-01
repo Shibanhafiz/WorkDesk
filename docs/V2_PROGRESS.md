@@ -21,9 +21,16 @@
 - [x] Stage 4 — database integrity and performance
 - [x] Stage 5 — regression/security tests and quality checks
 - [x] Stage 6 — deployment readiness, rate-limit design, CI, documentation
+- [x] Stage B — shared rate limiting and API abuse protection
+- [ ] Stage C — PostgreSQL production database readiness
 - [ ] Final verification and report
 
 ## Progress log
+
+### Stage C
+Prepared SQLite/PostgreSQL dual-provider readiness: compatibility audit, explicit provider selection, PostgreSQL schema/migration history, generated PostgreSQL client, CI generation/verification steps, config validation, and data-migration planning. Live PostgreSQL verification remains pending because no disposable instance was available locally.
+### Stage B
+Implemented a fail-safe rate-limit architecture: local in-memory store for local development, shared Redis-compatible atomic store for production, safe trusted-proxy IP resolution, broad sensitive mutation coverage, and fail-closed 503 behavior when shared storage is unavailable.
 
 ### Stage 0
 Completed. Baseline recorded above. Git checkpoint is the existing clean HEAD (`c92af4c`); no commit or branch was created.
@@ -84,3 +91,4 @@ URL) so collaborators can start work from the task itself:
 - Fresh disposable database: `prisma migrate deploy` applies all migrations; `prisma migrate diff` is empty.
 - Local `prisma/workdesk.db`: untouched — integrity `ok`, 15 tables (14 app + `_prisma_migrations`), 11 applied migration rows. Backup verified intact.
 - Git: all changes uncommitted at HEAD `c92af4c`; nothing pushed.
+

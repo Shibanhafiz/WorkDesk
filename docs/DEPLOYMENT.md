@@ -27,7 +27,10 @@ or private keys.
 | `INVITATION_WEBHOOK_SECRET` | Optional bearer secret sent to the invitation webhook. |
 | `ALLOW_DEV_RESET_TOKEN` | Local-only escape hatch; must be `false` in production. |
 | `TRUST_PROXY_HEADERS` | Set `true` only when a trusted reverse proxy overwrites `X-Forwarded-For`/`X-Real-IP`. |
-| `RATE_LIMIT_SHARED_STORE_CONFIGURED` | Production config-check flag; set `true` only after wiring a shared atomic rate-limit store. |
+| `TRUSTED_PROXY_HOPS` | Number of trusted proxies between client and app when forwarded headers are enabled; integer `1`–`10`, default `1`. |
+| `RATE_LIMIT_REDIS_URL` | Shared Redis-compatible store URL (for example `rediss://USER:PASSWORD@HOST:6380/0`); required in production. |
+| `RATE_LIMIT_REDIS_KEY_PREFIX` | Optional namespace for shared counters; must be identical across instances. |
+| `RATE_LIMIT_REDIS_TIMEOUT_MS` | Optional shared-store connect/command timeout in milliseconds; default `2000`. |
 | `NEXT_PUBLIC_GOOGLE_*` | Kept disabled until an OAuth callback is implemented and tested. |
 
 Run `npm run config:check` before a production deployment. It fails when a
@@ -50,22 +53,39 @@ first-party, trusted service because it receives the raw token.
 
 ## Rate limiting
 
-Login, registration, password reset and invitation acceptance are rate limited
-with these defaults: register 10/hour, login 8 per 15 minutes, reset request
-5/hour, reset confirm 10/hour, invitation accept 10/hour. Each is configurable
-through the `RATE_LIMIT_*` variables in `.env.example` (positive integers only;
-invalid values fall back to the default).
-By default client-supplied forwarded headers are ignored and all requests share
-one local bucket, so a single instance cannot be trivially bypassed with a
-spoofed header. When `TRUST_PROXY_HEADERS=true`, only a proxy that **overwrites**
-forwarded headers may be used; per-account throttles still apply to login and
-reset requests.
+Rate limiting is enforced for authentication, invitation, membership and
+collaborative workflow API routes. Defaults:
 
-The limiter is process-local. This is acceptable for a single local instance,
-not for public multi-instance hosting. Production requires a shared atomic
-store (for example Redis) behind the existing `checkRateLimit` call sites, with
-the same keys and `Retry-After` responses. This repository does not configure or
-claim that infrastructure.
+| Category | Default | Notes |
+|---|---:|---|
+| Registration | 10 per hour per client | `RATE_LIMIT_REGISTER_PER_HOUR` |
+| Login | 8 per 15 minutes per account, 30 per 15 minutes per client | `RATE_LIMIT_LOGIN_PER_15MIN`, `RATE_LIMIT_LOGIN_IP_PER_15MIN` |
+| Password reset request | 5 per hour per account, 10 per hour per client | `RATE_LIMIT_RESET_REQUEST_PER_HOUR`, `RATE_LIMIT_RESET_REQUEST_IP_PER_HOUR` |
+| Password reset confirm | 10 per hour per client | `RATE_LIMIT_RESET_CONFIRM_PER_HOUR` |
+| Invitation preview | 30 per hour per client | `RATE_LIMIT_INVITE_PREVIEW_PER_HOUR` |
+| Invitation accept | 10 per hour | IP and user keys, `RATE_LIMIT_INVITE_ACCEPT_PER_HOUR` |
+| Invitation reject | 20 per hour | IP and user keys, `RATE_LIMIT_INVITE_REJECT_PER_HOUR` |
+| Invitation create | 20 per hour per user+workspace | `RATE_LIMIT_INVITE_CREATE_PER_HOUR` |
+| Invitation resend | 10 per hour per user+workspace | `RATE_LIMIT_INVITE_RESEND_PER_HOUR` |
+| Invitation revoke | 30 per hour per user+workspace | `RATE_LIMIT_INVITE_REVOKE_PER_HOUR` |
+| Task/project/comment/link/issue/notification writes | category-specific per user+workspace | `RATE_LIMIT_*_PER_*` |
+
+Client-supplied forwarded headers are ignored unless `TRUST_PROXY_HEADERS=true`
+is configured. In that mode the app uses `TRUSTED_PROXY_HOPS` (default 1) to select
+the trusted peer, validates the forwarded value and falls back safely when the
+real client IP cannot be established.
+
+The limiter uses an atomic store:
+
+- Local development: process-local in-memory store; clearly local-only and no
+  Redis credentials are required.
+- Production: shared Redis-compatible store configured through
+  `RATE_LIMIT_REDIS_URL`. Production must not silently fall back to in-memory
+  storage; when the shared store is unavailable, rate-limited endpoints return
+  HTTP 503 and the limiter fails closed.
+
+No database migration is required for rate limiting; counters are kept in the
+shared store.
 
 ## Public production prerequisites
 

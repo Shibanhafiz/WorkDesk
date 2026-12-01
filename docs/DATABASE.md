@@ -2,9 +2,15 @@
 
 ## Current state
 
-The project uses SQLite via Prisma 7 and the Better SQLite adapter. Schema:
-`prisma/schema.prisma`. Migrations: `prisma/migrations/**`. Local database:
+The project uses SQLite via Prisma 7 and the Better SQLite adapter for local development.
+Schema: `prisma/schema.prisma`. Migrations: `prisma/migrations`. Local database:
 `prisma/workdesk.db` (ignored by Git).
+
+Stage C adds PostgreSQL readiness without replacing SQLite: `DATABASE_PROVIDER=postgresql`
+selects `prisma/schema.postgresql.prisma`, `prisma/migrations-postgresql`, and a PostgreSQL
+driver adapter. SQLite remains the default when `DATABASE_PROVIDER` is unset. No real data is
+migrated by Stage C; `docs/STAGE_C_DATA_MIGRATION_PLAN.md` documents the future procedure.
+Rate limiting does not require a database migration.
 
 Key relations:
 
@@ -12,11 +18,20 @@ Key relations:
   `PasswordResetToken`.
 - `Workspace` 1—N `WorkspaceMember`, `Project`, `Task`, `Invitation`, `Activity`.
 - `Project` 1—N `Task`; `Task` optionally references an assignee `User`.
-- `Invitation` stores a unique token hash-ready token, expiry and single-use
-  acceptance/rejection timestamps.
+- `Invitation` stores `tokenHash` (SHA-256, unique, staged rollout), optional
+  legacy plaintext `token` for compatibility, expiry, and single-use
+  acceptance/rejection timestamps. Invitation listing APIs must never expose raw
+  tokens or token hashes.
 - `PasswordResetToken` stores only a SHA-256 hash of the token.
 - `Task` 1—N `TaskLink` (external URLs such as repositories or documents;
   optional creator with `SET NULL` on user removal).
+
+## Rate limiting and database state
+
+Rate limiting does not require a database migration. Local development uses an
+in-process in-memory counter store; production uses a shared Redis-compatible store.
+No columns or tables were added during Stage B, and the real SQLite database was not
+migrated.
 
 ## Migration strategy
 
@@ -25,6 +40,28 @@ Key relations:
 3. For schema changes, run `npm run db:migrate -- --name describe_change`.
 4. Never delete or reset the database to recover from a migration error; use a
    backup and resolve the migration state with `prisma migrate resolve`.
+
+## Invitation token hash rollout (Stage A)
+
+`20261129000000_invitation_token_hash` adds `Invitation.tokenHash` and makes
+legacy `token` nullable for compatibility. It does **not** compute SHA-256 in
+SQL and does **not** drop the legacy plaintext column.
+
+Backfill procedure (Stage A, completed; legacy plaintext column removed):
+
+The legacy plaintext `Invitation.token` column was removed by migration
+`20261129000001_remove_legacy_invitation_token`. All invitations carry a valid,
+unique SHA-256 `tokenHash`, so no backfill is required on the current schema.
+
+`scripts/backfill-invitation-token-hashes.mjs` is retained as a retired one-time
+migration utility. It refuses to run against the current schema (the `token`
+column no longer exists) and is exercised only against disposable databases in
+`tests/invitationBackfill.test.mjs`.
+
+Verification before/after dropping legacy `token`: all invitations have valid
+unique `tokenHash`, no conflicts/missing/duplicates reported, invitation
+preview/accept works for representative records on a disposable copy, and tests
+pass. Rollback: restore DB backup.
 
 ## Clean installation (verified)
 
